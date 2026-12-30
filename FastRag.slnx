@@ -1,0 +1,9 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/FastRag/FastRag.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/FastRag.Evaluation/FastRag.Evaluation.csproj" />
+    <Project Path="tests/FastRag.Tests/FastRag.Tests.csproj" />
+  </Folder>
+</Solution>

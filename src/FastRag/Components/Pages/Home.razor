@@ -1,0 +1,58 @@
+@page "/"
+@rendermode @(new InteractiveServerRenderMode(prerender: false))
+@implements IDisposable
+@inject OllamaService Ollama
+@inject DocumentService Documents
+@inject QdrantServer Qdrant
+
+<PageTitle>FastRAG</PageTitle>
+
+<header class="top">
+    <h1>FastRAG</h1>
+    @if (_state == SetupState.Ready && Ollama.Current is { } current)
+    {
+        <div class="settings">
+        <label title="Turn this off to keep the graphics card free. Answers will be slower.">
+            <input type="checkbox" checked="@Ollama.UseGpu" disabled="@_busy" @onchange="change => Ollama.UseGpu = change.Value is true" />
+            Use GPU
+        </label>
+        <button class="quiet" @onclick="() => _changing = !_changing" disabled="@_busy">
+            @(_changing ? "Keep current model" : $"Model: {current.Name} (change)")
+        </button>
+        </div>
+    }
+</header>
+
+@if (_state is null)
+{
+    <p class="notice" role="status">Checking for Ollama…</p>
+}
+else if (_state == SetupState.Ready && !_changing)
+{
+    <div class="columns">
+        <DocumentPanel OnChanged="StateHasChanged" />
+        <ChatPanel HasSelection="Documents.GetAll().Any(document => document.Selected)" OnBusyChanged="busy => _busy = busy" />
+    </div>
+}
+else
+{
+    <SetupPanel State="_state.Value" OnChanged="RefreshAsync" />
+}
+
+@code {
+    private readonly CancellationTokenSource _closed = new();
+    private SetupState? _state;
+    private bool _changing;
+    private bool _busy;
+
+    protected override Task OnInitializedAsync() => RefreshAsync();
+
+    private async Task RefreshAsync()
+    {
+        _changing = false;
+        var state = await Ollama.GetStateAsync(_closed.Token);
+        _state = state == SetupState.Ready && !Qdrant.IsInstalled ? SetupState.DownloadNeeded : state;
+    }
+
+    public void Dispose() => _closed.Cancel();
+}

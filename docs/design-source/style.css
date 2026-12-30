@@ -1,0 +1,38 @@
+@page { size: A4; margin: 20mm 19mm 19mm; @bottom-left { content: "FastRAG technical design"; font: 8pt "Liberation Sans", Arial, sans-serif; color: #5b6675; } @bottom-right { content: counter(page); font: 8pt "Liberation Sans", Arial, sans-serif; color: #5b6675; } }
+@page :first { @bottom-left { content: none; } @bottom-right { content: none; } }
+* { box-sizing: border-box; }
+body { font: 10pt/1.52 "Liberation Sans", Arial, sans-serif; color: #1b2430; margin: 0; }
+h1, h2, h3 { line-height: 1.25; break-after: avoid; letter-spacing: -0.01em; }
+h1 { font-size: 19pt; margin: 0 0 10pt; break-before: page; color: #0b5cad; }
+h2 { font-size: 13pt; margin: 17pt 0 5pt; }
+h3 { font-size: 10.5pt; margin: 12pt 0 3pt; }
+p, ul, ol { margin: 0 0 7pt; orphans: 3; widows: 3; }
+li { margin-bottom: 3pt; } li > p { margin: 0 0 3pt; }
+ul, ol { padding-left: 16pt; }
+a { color: #0b5cad; text-decoration: none; }
+code { font: 8.6pt "DejaVu Sans Mono", Consolas, monospace; background: #f1f3f6; padding: 0.5pt 2.5pt; border-radius: 2pt; overflow-wrap: anywhere; }
+pre { background: #f6f8fa; border: 0.6pt solid #dbe1e8; border-radius: 4pt; padding: 7pt 9pt; margin: 4pt 0 9pt; break-inside: avoid; white-space: pre-wrap; line-height: 1.42; }
+pre code { background: none; padding: 0; font-size: 7.9pt; overflow-wrap: break-word; }
+table { width: 100%; border-collapse: collapse; margin: 5pt 0 11pt; font-size: 8.8pt; line-height: 1.4; }
+th { text-align: left; border-bottom: 1.2pt solid #0b5cad; padding: 4pt 6pt 4pt 0; vertical-align: bottom; }
+td { border-bottom: 0.5pt solid #dbe1e8; padding: 4pt 6pt 4pt 0; vertical-align: top; }
+tr { break-inside: avoid; } thead { display: table-header-group; }
+figure { margin: 8pt 0 11pt; break-inside: avoid; } figure img { width: 100%; }
+figcaption { font-size: 8.5pt; color: #5b6675; margin-top: 3pt; }
+.note { background: #e8f1fb; border-radius: 4pt; padding: 7pt 10pt; margin: 8pt 0 10pt; break-inside: avoid; } .note p:last-child { margin: 0; }
+.cover { padding-top: 62mm; } .cover .title { font-size: 34pt; font-weight: 700; letter-spacing: -0.02em; color: #0b5cad; margin: 0; }
+.cover .sub { font-size: 14pt; margin: 4pt 0 26pt; } .cover p { max-width: 128mm; } .cover .meta { color: #5b6675; margin-top: 30pt; font-size: 9pt; }
+nav { break-before: page; } nav .toc-title { font-size: 19pt; font-weight: 700; color: #0b5cad; margin-bottom: 10pt; }
+nav ul { list-style: none; padding: 0; margin: 0; } nav ul ul { padding-left: 14pt; margin: 1pt 0 4pt; } nav li { margin: 0; }
+nav a { display: flex; color: #1b2430; font-size: 9pt; line-height: 1.55; } nav > ul > li > a { font-weight: 600; font-size: 10pt; margin-top: 4pt; }
+nav a .page { margin-left: auto; font-weight: 400; color: #5b6675; }
+nav a { font-size: 8.4pt; line-height: 1.42; } nav > ul > li > a { font-size: 9.2pt; margin-top: 2.5pt; } nav ul ul { margin-bottom: 2pt; }
+table:not(:has(tbody tr:nth-child(9))) { break-inside: avoid; }
+p:has(+ table), p:has(+ pre), p:has(+ blockquote), p:has(+ ul), p:has(+ ol), p:has(+ figure) { break-after: avoid; }
+td:last-child, th:last-child { padding-right: 0; } td, th { padding-right: 12pt; }
+td:first-child code { white-space: nowrap; }
+figure:has(.shot) img { width: 90%; border: 0.6pt solid #dbe1e8; border-radius: 4pt; }
+blockquote { margin: 4pt 0 9pt; padding: 1pt 0 1pt 10pt; border-left: 2pt solid #9dc1e6; } blockquote p { margin: 0; }
+nav a { font-size: 8pt; line-height: 1.24; } nav > ul > li > a { margin-top: 2pt; }
+figure:has(.shot) img { width: 71%; } td code { white-space: nowrap; }
+nav ul { line-height: 1.22; } nav .toc-title { margin-bottom: 6pt; }

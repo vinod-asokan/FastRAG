@@ -1,0 +1,108 @@
+@implements IDisposable
+@inject OllamaService Ollama
+@inject QdrantServer Qdrant
+@inject ILogger<SetupPanel> Logger
+
+<main class="setup">
+    @if (State == SetupState.OllamaMissing)
+    {
+        <h2>Start Ollama to continue</h2>
+        <p>
+            FastRAG uses Ollama to run the language model on this computer. If it isn't installed,
+            <a href="https://ollama.com/download" target="_blank" rel="noopener">download Ollama</a>.
+            If it is installed, open it from the Start menu.
+        </p>
+        <button class="primary" @onclick="OnChanged">Check again</button>
+    }
+    else
+    {
+        <h2>Choose a model for this computer</h2>
+        <p>The model is downloaded once and then works offline. You can change this later.</p>
+        @if (!Qdrant.IsInstalled)
+        {
+            <p>FastRAG also downloads its search database, Qdrant, which is @QdrantServer.DownloadSize.</p>
+        }
+        <fieldset disabled="@_downloading">
+            <legend class="hidden">Model</legend>
+            @foreach (var choice in Ollama.Choices)
+            {
+                <label class="choice">
+                    <input type="radio" name="model" checked="@(choice == _choice)" @onchange="() => _choice = choice" />
+                    <span><strong>@choice.Name</strong><br />@choice.MeantFor<br /><small>@choice.Model, @choice.Download</small></span>
+                </label>
+            }
+        </fieldset>
+
+        @if (_downloading)
+        {
+            <p role="status">Downloading @_progress?.Model: @(_progress?.Percent.ToString("0") ?? "0")%</p>
+            <progress max="100" value="@((int)(_progress?.Percent ?? 0))" aria-label="Download"></progress>
+            <button @onclick="Cancel">Cancel</button>
+        }
+        else
+        {
+            <button class="primary" disabled="@(_choice is null)" @onclick="UseAsync">Use this model</button>
+        }
+    }
+    @if (_error is not null)
+    {
+        <p class="error" role="alert">@_error</p>
+    }
+</main>
+
+@code {
+    [Parameter, EditorRequired] public SetupState State { get; set; }
+    [Parameter, EditorRequired] public EventCallback OnChanged { get; set; }
+
+    private ModelChoice? _choice;
+    private DownloadProgress? _progress;
+    private CancellationTokenSource? _download;
+    private bool _downloading;
+    private string? _error;
+
+    protected override void OnInitialized() => _choice = Ollama.Current ?? Ollama.Choices.FirstOrDefault();
+
+    private async Task UseAsync()
+    {
+        _error = null;
+        _progress = null;
+        _downloading = true;
+        _download = new CancellationTokenSource();
+        try
+        {
+            await foreach (var percent in Qdrant.DownloadAsync(_download.Token)) Show(new DownloadProgress("Qdrant", "", percent));
+            await foreach (var update in Ollama.DownloadAsync(_choice!, _download.Token)) Show(update);
+            Ollama.Choose(_choice!);
+            await OnChanged.InvokeAsync();
+        }
+        catch (OperationCanceledException)
+        {
+            // Ollama keeps the finished parts, so choosing the model again continues the download.
+        }
+        catch (UserException error)
+        {
+            _error = error.Message;
+        }
+        catch (Exception error)
+        {
+            Logger.LogError(error, "Model download failed");
+            _error = "The download stopped. Check your internet connection and free disk space, then try again.";
+        }
+        finally
+        {
+            _downloading = false;
+        }
+    }
+
+    private void Show(DownloadProgress update)
+    {
+        // Updates arrive many times a second, so redraw only when something visible changed.
+        var changed = _progress?.Model != update.Model || (int)_progress.Percent != (int)update.Percent;
+        _progress = update;
+        if (changed) StateHasChanged();
+    }
+
+    private void Cancel() => _download?.Cancel();
+
+    public void Dispose() => _download?.Cancel();
+}

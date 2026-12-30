@@ -1,0 +1,213 @@
+@implements IDisposable
+@inject DocumentService Documents
+@inject ILogger<DocumentPanel> Logger
+
+<section class="documents" aria-labelledby="documents-title">
+    <h2 id="documents-title">Your PDFs</h2>
+    <p class="@(SelectedPages == Documents.MaxPages ? "full" : "")">@SelectedPages of @Documents.MaxPages pages selected</p>
+
+    <label class="upload @(_adding is not null ? "disabled" : "")">
+        <strong>Add PDFs</strong>
+        <small>Drop files here, or click and hold Ctrl to pick several.</small>
+        <InputFile id="pdf-files" OnChange="AddAsync" accept=".pdf,application/pdf" multiple disabled="@(_adding is not null)" />
+    </label>
+    @* folder.js passes the PDFs in the chosen folder to the file input above. *@
+    <label class="folder @(_adding is not null ? "disabled" : "")">
+        Add a folder
+        <input type="file" data-pdf-folder="pdf-files" webkitdirectory disabled="@(_adding is not null)" />
+    </label>
+
+    @if (_adding is not null)
+    {
+        <p role="status">@_adding @(_count > 1 ? $"({_number} of {_count})" : "")<br />@_progress?.Step: @(_progress?.Percent.ToString("0") ?? "0")%</p>
+        <progress max="100" value="@((int)(_progress?.Percent ?? 0))" aria-label="Adding PDF"></progress>
+    }
+    @foreach (var message in _messages)
+    {
+        <p class="error" role="alert">@message</p>
+    }
+
+    <p class="muted">
+        @(_all.Count == 0
+            ? "English PDFs work best. Scanned pages and pictures are read too, but take longer to add."
+            : "Ticked PDFs are searched together.")
+    </p>
+    <ul>
+        @foreach (var document in _all)
+        {
+            <li @key="(document.Id, _redraw)">
+                <label>
+                    <input type="checkbox" checked="@document.Selected" @onchange="change => Select(document, change.Value is true)" />
+                    <span>@document.Name<br /><small>@document.Pages @(document.Pages == 1 ? "page" : "pages")</small></span>
+                </label>
+                @if (_deleting == document.Id)
+                {
+                    <button class="quiet danger" @onclick="() => Delete(document)">Confirm delete</button>
+                    <button class="quiet" @onclick="() => _deleting = null">Keep</button>
+                }
+                else
+                {
+                    <button class="quiet" aria-label="@($"Delete {document.Name}")" @onclick="() => _deleting = document.Id">Delete</button>
+                }
+            </li>
+        }
+    </ul>
+</section>
+
+@code {
+    private const int MaxFilesAtOnce = 200;
+
+    [Parameter] public EventCallback OnChanged { get; set; }
+
+    private readonly CancellationTokenSource _closed = new();
+    private readonly List<string> _messages = [];
+    private IReadOnlyList<Document> _all = [];
+    private AddProgress? _progress;
+    private string? _adding;
+    private long? _deleting;
+    private int _redraw;
+    private int _number;
+    private int _count;
+
+    private int SelectedPages => _all.Where(document => document.Selected).Sum(document => document.Pages);
+
+    protected override void OnInitialized() => _all = Documents.GetAll();
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender) return;
+        await UpdateOutdatedAsync();
+        // Unlike after a click, nothing draws the page again on its own here.
+        StateHasChanged();
+    }
+
+    private async Task AddAsync(InputFileChangeEventArgs change)
+    {
+        _messages.Clear();
+        if (change.FileCount > MaxFilesAtOnce)
+        {
+            _messages.Add($"Add up to {MaxFilesAtOnce} PDFs at a time. You chose {change.FileCount}.");
+            return;
+        }
+
+        var alreadySaved = new List<string>();
+        var notSelected = new List<string>();
+        await WorkThroughAsync(change.GetMultipleFiles(MaxFilesAtOnce), file => file.Name, async (file, progress) =>
+        {
+            if (file.Size > Documents.MaxBytes)
+                throw new UserException($"The file is larger than {Documents.MaxBytes / 1024 / 1024} MB.");
+
+            using var bytes = new MemoryStream((int)file.Size);
+            await using (var stream = file.OpenReadStream(Documents.MaxBytes, _closed.Token))
+                await stream.CopyToAsync(bytes, _closed.Token);
+
+            try
+            {
+                if (!await Documents.AddAsync(file.Name, bytes.ToArray(), progress, _closed.Token)) notSelected.Add(file.Name);
+            }
+            catch (AlreadySavedException) when (change.FileCount > 1)
+            {
+                alreadySaved.Add(file.Name);
+            }
+        });
+
+        if (alreadySaved.Count > 0) _messages.Add($"Already saved, so not added again: {Shorten(alreadySaved)}.");
+        if (notSelected.Count > 0) _messages.Add($"Saved but not ticked, because together they would go over {Documents.MaxPages} pages: {Shorten(notSelected)}.");
+    }
+
+    /// <summary>Reads PDFs again that an older version of FastRAG saved, so that they get its improvements too.</summary>
+    private async Task UpdateOutdatedAsync()
+    {
+        try
+        {
+            var outdated = await Documents.FindOutdatedAsync(_closed.Token);
+            if (outdated.Count > 0)
+                await WorkThroughAsync(outdated, document => $"Updating {document.Name}", (document, progress) => Documents.UpdateAsync(document, progress, _closed.Token));
+        }
+        catch (OperationCanceledException) when (_closed.IsCancellationRequested)
+        {
+        }
+        catch (UserException error)
+        {
+            _messages.Add(error.Message);
+        }
+    }
+
+    /// <summary>Handles one item after another. A problem with one is reported and doesn't stop the rest.</summary>
+    private async Task WorkThroughAsync<T>(IReadOnlyList<T> items, Func<T, string> describe, Func<T, IProgress<AddProgress>, Task> work)
+    {
+        var progress = new Progress<AddProgress>(update => { _progress = update; StateHasChanged(); });
+        (_number, _count) = (0, items.Count);
+        foreach (var item in items)
+        {
+            _number++;
+            _adding = describe(item);
+            _progress = null;
+            StateHasChanged();
+            try
+            {
+                await work(item, progress);
+            }
+            catch (UserException error)
+            {
+                if (error.InnerException is { } cause) Logger.LogWarning(cause, "{Work} failed", describe(item));
+                _messages.Add($"{describe(item)}: {error.Message}");
+            }
+            catch (OperationCanceledException) when (_closed.IsCancellationRequested)
+            {
+                return;
+            }
+            catch (Exception error)
+            {
+                Logger.LogError(error, "{Work} failed", describe(item));
+                _messages.Add($"{describe(item)} didn't finish. Check that Ollama is running, then try again.");
+            }
+            await ReloadAsync();
+        }
+        _adding = null;
+        await ReloadAsync();
+    }
+
+    private static string Shorten(IReadOnlyList<string> names) =>
+        string.Join(", ", names.Take(5)) + (names.Count > 5 ? $" and {names.Count - 5} more" : "");
+
+    private async Task Select(Document document, bool selected)
+    {
+        _messages.Clear();
+        try
+        {
+            Documents.SetSelected(document.Id, selected);
+        }
+        catch (UserException error)
+        {
+            _messages.Add(error.Message);
+            // The browser has already ticked the box, so draw the list again to show the real state.
+            _redraw++;
+        }
+        await ReloadAsync();
+    }
+
+    private async Task Delete(Document document)
+    {
+        _deleting = null;
+        _messages.Clear();
+        try
+        {
+            await Documents.DeleteAsync(document.Id);
+        }
+        catch (IOException error)
+        {
+            Logger.LogWarning(error, "The saved PDF file could not be deleted");
+            _messages.Add($"{document.Name} was removed from FastRAG, but its file is open in another program and wasn't deleted.");
+        }
+        await ReloadAsync();
+    }
+
+    private Task ReloadAsync()
+    {
+        _all = Documents.GetAll();
+        return OnChanged.InvokeAsync();
+    }
+
+    public void Dispose() => _closed.Cancel();
+}

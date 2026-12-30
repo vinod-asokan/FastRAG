@@ -1,0 +1,193 @@
+@using Microsoft.Extensions.Options
+@implements IDisposable
+@inject AgentTeam Agents
+@inject IOptions<FastRagOptions> Options
+@inject ILogger<ChatPanel> Logger
+
+<main class="chat">
+    <div class="chat-bar">
+        <span class="muted">@LimitText</span>
+        <button @onclick="NewChatAsync" disabled="@(_exchanges.Count == 0)">New chat</button>
+    </div>
+
+    <div class="exchanges"><div aria-live="polite">
+        @if (_exchanges.Count == 0)
+        {
+            <p class="muted">
+                Ask a question about the ticked PDFs. Each answer shows the file and page it came from.
+                You can ask follow-up questions, up to @MaxQuestions questions in one chat.
+            </p>
+        }
+        @foreach (var exchange in _exchanges)
+        {
+            <article>
+                <h3>@exchange.Question</h3>
+                @if (exchange.Answer is { Status: not AnswerStatus.Blocked } understood && understood.Question != exchange.Question)
+                {
+                    <p class="muted">Searched for: @understood.Question</p>
+                }
+                @if (exchange.Error is not null)
+                {
+                    <p class="error">@exchange.Error</p>
+                }
+                else if (exchange.Answer is null)
+                {
+                    <p class="muted">The agents are working on it…</p>
+                }
+                else if (exchange.Answer.Status == AnswerStatus.Blocked)
+                {
+                    <p class="error">@exchange.Answer.BlockedBecause</p>
+                }
+                else if (exchange.Answer.Status == AnswerStatus.NotFound)
+                {
+                    <p>Not found in the ticked PDFs.</p>
+                }
+                else
+                {
+                    @if (exchange.Answer.Parts.Count > 0)
+                    {
+                        <p class="answer">@Show(exchange.Answer.Parts)</p>
+                    }
+                    @if (exchange.Answer.WorkedOut.Count > 0)
+                    {
+                        <div class="worked-out">
+                            <strong>Worked out from these pages</strong>
+                            <p class="answer">@Show(exchange.Answer.WorkedOut)</p>
+                            <p class="muted">The pages don't say this themselves, so check it against them.</p>
+                        </div>
+                    }
+                }
+                @if (exchange.Answer?.Removed > 0)
+                {
+                    <p class="muted">Arbiter removed @(exchange.Answer.Removed == 1 ? "1 claim" : $"{exchange.Answer.Removed} claims") it couldn't confirm.</p>
+                }
+                @if (exchange.Answer?.Sources.Count > 0)
+                {
+                    <details>
+                        <summary>Source text</summary>
+                        @foreach (var source in exchange.Answer.Sources)
+                        {
+                            <blockquote>
+                                @source.Text
+                                <footer><a href="@LinkTo(source)" target="_blank" rel="noopener">@source.FileName, page @source.Page</a></footer>
+                            </blockquote>
+                        }
+                    </details>
+                }
+                @if (exchange != _shown)
+                {
+                    <button class="quiet show-agents" @onclick="() => _shown = exchange">Show how the agents worked</button>
+                }
+            </article>
+        }
+    </div></div>
+
+    @if (QuestionsLeft == 0 && !_asking)
+    {
+        <div class="ask" role="status">
+            <p>This chat has reached its limit of @MaxQuestions questions. Start a new chat to keep asking. It won't remember this one.</p>
+            <button class="primary" @onclick="NewChatAsync">New chat</button>
+        </div>
+    }
+    else
+    {
+        <EditForm Model="this" OnSubmit="AskAsync" FormName="ask" class="ask">
+            <label class="hidden" for="question">Your question</label>
+            <input id="question" @bind="_question" @bind:event="oninput" maxlength="@Sentry.MaxLength" autocomplete="off"
+                   placeholder="@(HasSelection ? "Ask about the ticked PDFs" : "Add or tick a PDF first")" disabled="@(!HasSelection)" />
+            <button class="primary" disabled="@(_asking || !HasSelection)">Ask</button>
+        </EditForm>
+    }
+</main>
+
+<AgentPanel Run="_shown?.Run" Question="@_shown?.Question" />
+
+@code {
+    private sealed class Exchange(string question)
+    {
+        public string Question { get; } = question;
+        public AgentRun Run { get; } = new();
+        public Answer? Answer { get; set; }
+        public string? Error { get; set; }
+
+        /// <summary>Blocked and failed questions don't use up the chat's limit.</summary>
+        public bool Counts => Answer is { Status: not AnswerStatus.Blocked };
+    }
+
+    /// <summary>Whether at least one PDF is selected for search.</summary>
+    [Parameter, EditorRequired] public bool HasSelection { get; set; }
+    [Parameter] public EventCallback<bool> OnBusyChanged { get; set; }
+
+    private readonly List<Exchange> _exchanges = [];
+    private CancellationTokenSource _chat = new();
+    private Exchange? _shown;
+    private string _question = "";
+    private bool _asking;
+
+    private int MaxQuestions => Options.Value.QuestionsPerChat;
+    private int QuestionsLeft => Math.Max(0, MaxQuestions - _exchanges.Count(exchange => exchange.Counts));
+
+    private string LimitText => QuestionsLeft == 0
+        ? "No questions left in this chat"
+        : $"{QuestionsLeft} of {MaxQuestions} questions left in this chat";
+
+    private static RenderFragment Show(IReadOnlyList<AnswerPart> parts) => @<text>@foreach (var part in parts)
+    {
+        if (part.Source is { } source)
+        {
+            <a class="reference" href="@LinkTo(source)" target="_blank" rel="noopener">@source.FileName, p. @source.Page</a>
+        }
+        else
+        {
+            @part.Text
+        }
+    }</text>;
+
+    private static string LinkTo(StoredPassage source) => $"/pdf/{source.DocumentId}#page={source.Page}";
+
+    private async Task AskAsync()
+    {
+        var question = _question.Trim();
+        if (_asking || question.Length == 0 || QuestionsLeft == 0) return;
+
+        var chat = _chat;
+        var history = _exchanges.Where(exchange => exchange.Counts).Select(exchange => new PastQuestion(
+            exchange.Answer!.Question,
+            exchange.Answer.Status == AnswerStatus.Answered ? exchange.Answer.Text : "Not found in the documents.")).ToList();
+        var exchange = new Exchange(question);
+        _exchanges.Add(exchange);
+        _shown = exchange;
+        _question = "";
+        _asking = true;
+        await OnBusyChanged.InvokeAsync(true);
+        try
+        {
+            exchange.Answer = await Agents.AskAsync(question, history, exchange.Run, () => InvokeAsync(StateHasChanged), chat.Token);
+        }
+        catch (Exception) when (chat.IsCancellationRequested)
+        {
+            // The chat was cleared or the page was closed, so nobody is waiting for this answer.
+            return;
+        }
+        catch (Exception error)
+        {
+            Logger.LogError(error, "Answering failed");
+            exchange.Error = "No answer was produced. Check that Ollama is running, then ask again.";
+        }
+        _asking = false;
+        await OnBusyChanged.InvokeAsync(false);
+    }
+
+    private async Task NewChatAsync()
+    {
+        await _chat.CancelAsync();
+        _chat = new CancellationTokenSource();
+        _exchanges.Clear();
+        _shown = null;
+        _question = "";
+        _asking = false;
+        await OnBusyChanged.InvokeAsync(false);
+    }
+
+    public void Dispose() => _chat.Cancel();
+}

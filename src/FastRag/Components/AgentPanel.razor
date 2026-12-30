@@ -1,0 +1,39 @@
+<aside class="agents" aria-labelledby="agents-title">
+    <h2 id="agents-title">Agents at work</h2>
+    <p class="muted">@(Question is null ? "Four agents handle each question, in this order." : $"On “{Question}”")</p>
+    <ol>
+        @foreach (var step in (Run ?? _idle).Steps)
+        {
+            <li class="@step.State.ToString().ToLowerInvariant()">
+                <span class="mark" aria-hidden="true">@Mark(step.State)</span>
+                <div>
+                    <h3>@step.Name @if (step.Time > TimeSpan.Zero) { <small>@step.Time.TotalSeconds.ToString("0.0") s</small> }</h3>
+                    <p class="muted">@step.Role</p>
+                    @if (step.Summary.Length > 0)
+                    {
+                        <p>@step.Summary@(step.State == AgentState.Working ? "…" : "")</p>
+                    }
+                    @foreach (var detail in step.Details)
+                    {
+                        <p class="detail">@detail</p>
+                    }
+                </div>
+            </li>
+        }
+    </ol>
+</aside>
+
+@code {
+    [Parameter] public AgentRun? Run { get; set; }
+    [Parameter] public string? Question { get; set; }
+
+    private readonly AgentRun _idle = new();
+
+    private static string Mark(AgentState state) => state switch
+    {
+        AgentState.Done => "✓",
+        AgentState.Flagged => "!",
+        AgentState.Skipped => "–",
+        _ => "",
+    };
+}
